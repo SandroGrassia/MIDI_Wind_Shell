@@ -44,29 +44,86 @@ int main()
     assert(message(224, 0, 64));
     Serial.bytes.clear();
 
-    // Two independent joystick presses must not overwrite the sounding note.
+    analog_inputs[vol_pin] = 550;
+    center(true);
+    center(false);
+    assert(menu == 0 && vol_value_offset == 550 && active_notes.count == 0);
+    analog_inputs[vol_pin] = 649;
+    tick();
+    assert(wind_state == 0);
+    Serial.bytes.clear();
+    analog_inputs[vol_pin] = 650;
+    tick();
+    assert((Serial.bytes == std::vector<uint8_t>{176, 7, 1, 144, 60, 127}));
+    assert(wind_state == 1);
+    Serial.bytes.clear();
+    analog_inputs[vol_pin] = 678; // five CC7 steps above the attack volume
+    tick(5);
+    assert(last_cc7 == 1);
+    tick(5);
+    assert(message(176, 7, 2));
+    for (int i = 0; i < 80; ++i)
+    {
+        tick(5);
+    }
+    assert(last_cc7 == 6);
+    analog_inputs[vol_pin] = 600;
+    tick();
+    assert(wind_state == 0);
+    analog_inputs[vol_pin] = 0;
+    center(true);
+    center(false);
+    Serial.bytes.clear();
+
+    // Both taps and automatic repeats restart the volume envelope.
     analog_inputs[vol_pin] = 100;
     tick();
     assert(message(144, 60, 127));
     for (int i = 0; i < 2; ++i)
     {
+        Serial.bytes.clear();
         digital_inputs[up_pin] = LOW;
         tick();
+        assert((Serial.bytes == std::vector<uint8_t>{128, static_cast<uint8_t>(60 + i), 0, 176, 7, 0, 144, static_cast<uint8_t>(61 + i), 127}));
         digital_inputs[up_pin] = HIGH;
         tick();
     }
+    Serial.bytes.clear();
+    digital_inputs[right_pin] = LOW;
+    tick();
+    assert((Serial.bytes == std::vector<uint8_t>{128, 62, 0, 176, 7, 0, 144, 62, 127, 144, 63, 127}));
+    Serial.bytes.clear();
+    tick(999);
+    assert((Serial.bytes == std::vector<uint8_t>{176, 7, 1}));
+    Serial.bytes.clear();
+    tick(1);
+    assert((Serial.bytes == std::vector<uint8_t>{128, 62, 0, 128, 63, 0, 176, 7, 0, 144, 62, 127, 144, 64, 127}));
+    analog_inputs[vol_pin] = 800;
+    tick(5);
+    assert(last_cc7 == 7); // first 5 ms of the softer automatic attack
+    analog_inputs[vol_pin] = 100;
+    digital_inputs[right_pin] = HIGH;
+    tick();
+    digital_inputs[left_pin] = LOW;
+    tick();
+    tick(1000);
+    digital_inputs[left_pin] = HIGH;
+    tick();
     Serial.bytes.clear();
     analog_inputs[vol_pin] = 0;
     tick();
     analog_inputs[vol_pin] = 100;
     tick();
-    assert(message(128, 60, 0));
+    assert(message(128, 62, 0));
     assert(message(144, 62, 127));
     assert(!message(128, 61, 0));
 
     // Breath end bypasses the volume deadband and immediately closes the note.
+    analog_inputs[vol_pin] = 51;
+    tick();
+    assert(wind_state == 1 && active_notes.count == 1);
     vol_value_0 = 4;
-    analog_inputs[vol_pin] = 0;
+    analog_inputs[vol_pin] = 50;
     Serial.bytes.clear();
     tick();
     assert((Serial.bytes == std::vector<uint8_t>{176, 7, 0, 128, 62, 0}));
@@ -184,24 +241,25 @@ int main()
     analog_inputs[vol_pin] = 100;
     tick();
     center(true);
+    tick(1000);
     assert(menu == 1 && wind_state == 0 && active_notes.count == 0);
     tick(1500);
     assert(menu == 1 && vol_value_offset == 0);
     center(false);
     digital_inputs[down_pin] = LOW;
-    tick(201);
+    tick(1001);
     digital_inputs[down_pin] = HIGH;
     assert(menu == 2);
     digital_inputs[right_pin] = LOW;
     Serial.bytes.clear();
-    tick(201);
+    tick(1001);
     digital_inputs[right_pin] = HIGH;
     assert(midi == 1);
     assert(message(177, 6, pitch_range / 2));
     assert(message(225, 0, 64));
     // Going back in menu must not execute a performance loop.
     digital_inputs[up_pin] = LOW;
-    tick(201);
+    tick(1001);
     digital_inputs[up_pin] = HIGH;
     assert(menu == 1 && active_notes.count == 0);
     center(true);
@@ -215,27 +273,28 @@ int main()
     // Fourth menu item: navigation, single steps and both bounds.
     center(false);
     center(true);
+    tick(1000);
     center(false);
     digital_inputs[down_pin] = LOW;
-    tick(201);
-    tick(201);
-    tick(201);
+    tick(1001);
+    tick(1001);
+    tick(1001);
     digital_inputs[down_pin] = HIGH;
     assert(menu == 4);
     digital_inputs[left_pin] = LOW;
-    tick(201);
+    tick(1001);
     assert(cc7_min == 0);
     digital_inputs[left_pin] = HIGH;
     digital_inputs[right_pin] = LOW;
-    tick(201);
+    tick(1001);
     assert(cc7_min == 1);
     cc7_min = 126;
-    tick(201);
-    tick(201);
+    tick(1001);
+    tick(1001);
     assert(cc7_min == 127);
     digital_inputs[right_pin] = HIGH;
     digital_inputs[left_pin] = LOW;
-    tick(201);
+    tick(1001);
     assert(cc7_min == 126);
     digital_inputs[left_pin] = HIGH;
     cc7_min = 20;
@@ -343,24 +402,25 @@ int main()
     // Fifth menu item, both directions, upper navigation bound and save on exit.
     center(false);
     center(true);
+    tick(1000);
     center(false);
     digital_inputs[down_pin] = LOW;
     for (int i = 0; i < 5; ++i)
     {
-        tick(201);
+        tick(1001);
     }
     digital_inputs[down_pin] = HIGH;
     assert(menu == 5);
     digital_inputs[left_pin] = LOW;
-    tick(201);
+    tick(1001);
     digital_inputs[left_pin] = HIGH;
     assert(!culisse_down);
     digital_inputs[right_pin] = LOW;
-    tick(201);
+    tick(1001);
     digital_inputs[right_pin] = HIGH;
     assert(culisse_down);
     digital_inputs[left_pin] = LOW;
-    tick(201);
+    tick(1001);
     digital_inputs[left_pin] = HIGH;
     pitch_range = 120;
     midi = 15;

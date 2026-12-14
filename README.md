@@ -27,7 +27,7 @@ Inside the shell, a soft potentiometer provides pitch modulation.
 <img width="400" src="doc/assets/images/pitch.jpg">
 </p>
 
-A simple 8Ã—2 character LCD with a parallel interface displays the breath level and pitch-bend position.
+A simple 8×2 character LCD with a parallel interface displays the breath volume bar on the first row and the pitch-bend bar on the second.
 
 <p align="center">
 <img width="400" src="doc/assets/images/display.jpg">
@@ -38,6 +38,15 @@ A five-way joystick selects the root note and note cluster. It also lets you con
 <p align="center">
 <img width="400" src="doc/assets/images/joystick.jpg">
 </p>
+
+## v3.8 - 2026-12-14
+
+Download [v3.8.hex](firmware/v3.8.hex) for Arduino Mini ATmega168.
+
+- Change the root note or chord while blowing. On the first tap and every automatic repeat, the previous notes are released and the new notes start at zero volume. A 90 ms attack filter brings the volume back up.
+- Play softly at the attack threshold. Notes start 100 ADC counts above the breath baseline and release at 50 counts above it. A 60 ms low-pass filter smooths MIDI volume during sustained notes.
+- Tap and release the joystick center with the mouthpiece at rest to reset the breath baseline. The display briefly shows `*RESET*`. Hold the center for one second to enter setup.
+- Read standard chord symbols on the display. The selected root or chord stays visible for three seconds after joystick release. Held directions repeat once per second.
 
 ## v3.7 - 2026-11-30
 
@@ -105,7 +114,7 @@ On Windows, if PlatformIO is installed in its default location but `pio` is not 
 
 ## Technical overview
 
-The controller reads an optical breath sensor, a soft potentiometer, and a five-way joystick. It maps the breath sensor reading to a 7-bit value from 0 to 127 (128 levels), which controls MIDI volume (Control Change 7). A value of 3 or higher triggers a Note On for the selected root note and chord; before that, the controller sends Note Off for the exact notes previously transmitted, on their original MIDI channel. Joystick changes affect the next attack without overwriting that active-note snapshot. Chord tones below MIDI note 0 or above 127 are omitted. When the breath value falls below 1, the controller immediately sends the configured CC7 minimum followed by Note Off for all active notes on their original channel, without a fade or delay. The soft potentiometer controls pitch bend, while the joystick selects the root note and chord and provides access to the MIDI channel, pitch-bend range, and message resolution settings. MIDI data is sent over the serial port at 31,250 baud to an external synthesizer. An 8x2 LCD with a parallel interface displays breath level, pitch bend, and setup information.
+The controller reads an optical breath sensor, a soft potentiometer, and a five-way joystick. It maps the breath sensor reading to a 7-bit value from 0 to 127 (128 levels), which controls MIDI volume (Control Change 7). CC7 rises linearly from 1 at the attack threshold to 127 at 800 ADC counts above zero, subject to the configured CC7 minimum. During sustained notes a first-order low-pass filter with a 60 ms time constant smooths CC7, sending each change of the rounded output. A raw reading at least 100 ADC counts above the current zero triggers a Note On for the selected root note and chord; before that, the controller sends Note Off for the exact notes previously transmitted, on their original MIDI channel. During sustained breath, each change of root or chord immediately releases the sounding notes and plays the new selection. On the first tap and each automatic repeat, CC7 starts at zero and the volume filter brings it back to the current breath level. Chord tones below MIDI note 0 or above 127 are omitted. When the raw reading falls to 50 ADC counts above the current zero or lower, the controller immediately sends the configured CC7 minimum followed by Note Off for all active notes on their original channel, without a fade or delay. The soft potentiometer controls pitch bend, while the joystick selects the root note and chord and provides access to the MIDI channel, pitch-bend range, and message resolution settings. MIDI data is sent over the serial port at 31,250 baud to an external synthesizer. An 8x2 LCD with a parallel interface displays breath level, pitch bend, and setup information.
 
 ### Power-on calibration
 

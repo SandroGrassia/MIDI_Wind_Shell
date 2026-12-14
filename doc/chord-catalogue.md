@@ -4,7 +4,7 @@ All distances are in semitones relative to the played root (0), which is always 
 
 For inversions, the tones from the selected bass degree upwards are lowered by one octave. For example, a C major first inversion is E below C, G below C, C (`-8, -5, 0`). Sixth chords and suspended chords can share pitches with other named chords; their catalogue identity follows the stated root.
 
-The LCD shows `ID:0` and the first additional interval on its first row, and the remaining intervals on its second row. Positive distances have no plus sign. ID 0 selects the single note.
+The LCD shows the chord symbol for the selected root (for example, Cmaj). Inversions show the slash and bass note on the second row. Dyads show both note names joined by +, with 8va marking the octave. The chord or tuning remains visible for three seconds after joystick release.
 
 | ID | Chord / voicing | Semitone distances |
 | --- | --- | --- |

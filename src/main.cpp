@@ -31,7 +31,8 @@ enum state_names
     UP,
     DOWN,
     RIGHT,
-    LEFT
+    LEFT,
+    HOLD_SELECTION
 };
 state_names shell_state = RUN;
 
@@ -51,10 +52,18 @@ uint8_t lsb = 0;              // byte LSB del Pitch_bend
 
 // Wind sensor (volume)
 constexpr int vol_pin = 4;     // volume (analog)
+constexpr int wind_attack_adc = 100;
 constexpr int vol_upthr = 800; // soglia superiore del valore in ingresso del volume che da vol=127
 int wind_state = 0; // 0: idle, 1: blowing
 int vol_value = 0;
 int vol_value_0 = 0;
+constexpr unsigned long volume_sample_ms = 5;
+constexpr long volume_filter_ms = 60;
+constexpr long repeat_attack_ms = 90;
+bool repeat_attack_active = false;
+unsigned long repeat_attack_started = 0;
+unsigned long volume_sample_time = 0;
+int volume_filtered_q7 = 0;
 int vol_value_offset = 0; // offset del sensore di pressione
 constexpr int wind_zero_threshold = 18; // ADC counts relative to the current zero, below note attack
 constexpr int wind_zero_tolerance = 2; // maximum ADC spread during the stable interval
@@ -64,7 +73,7 @@ unsigned long wind_zero_started = 0;
 int wind_zero_min = 0;
 int wind_zero_max = 0;
 uint8_t cc7_min = 0; // minimum transmitted volume, adjustable in setup
-// Only Note_on/Note_off own this snapshot; joystick selection is independent.
+// Note_off releases the exact pitches and channel recorded by Note_on.
 struct ActiveNotes
 {
     uint8_t notes[4];
@@ -72,7 +81,11 @@ struct ActiveNotes
     uint8_t channel;
 } active_notes = {};
 bool pitch_reset_pending = false;
+int wind_raw = 0;
 int displayed_volume = -1;
+bool showing_zero = false;
+unsigned long zero_shown_at = 0;
+uint8_t last_cc7 = 0;
 
 // Joystick (setup)
 constexpr int soglia = 200;    // soglia analogica per valore HIGH
@@ -93,23 +106,42 @@ int cluster = 0;                   // cluster id
 // RS=8, R/W=7, E=6, DB-4=5, DB-5=4, DB-6=3, DB-7=2
 LiquidCrystal lcd(8, 7, 6, 5, 4, 3, 2);
 
+unsigned long selection_released = 0;
 unsigned long repeat_started = 0;
 bool center_raw = false;
 bool center_stable = false;
 unsigned long center_changed = 0;
 unsigned long menu_repeat = 0;
+constexpr unsigned long joystick_step_ms = 1000;
+bool center_gesture_pending = false;
+unsigned long center_pressed_at = 0;
 
 // Functions
-void Midi(uint8_t cmd, uint8_t data1, uint8_t data2);
+void Midi(uint8_t cmd, uint8_t data1, uint8_t data2, bool apply_volume_floor = true);
 void Note_on(void);
 void Note_off(void);
 void Reset_pitch(void);
 bool Process_menu(void);
 void All_notes_off(void);
 void Pitch_bend(uint16_t value_10bit); // comando pitch bend
-void Show_page(int page);              // visualizzazioni
+void Show_page(int page);
+
+void Print_note_name(int pitch)
+{
+    const char name = note_nomi[pitch % 12];
+    if (name >= 'a')
+    {
+        lcd.print(static_cast<char>(name - 'a' + 'A'));
+        lcd.print('#');
+    }
+    else
+    {
+        lcd.print(name);
+    }
+}
+
+// visualizzazioni
 void Midi_pitch_range(int semitones);  // comando pitch bend range
-void Volume_bar(void);
 void Pitch_bar(void);
 void Bar(int value, int row);
 void Load_settings(void);
@@ -166,6 +198,9 @@ void setup()
     }
 
     vol_value_offset = wind_calibration_sum / wind_calibration_samples;
+    wind_raw = vol_value_offset;
+    showing_zero = true;
+    zero_shown_at = millis();
 
     // Setup pitch bend range
     Midi_pitch_range(pitch_range / 2); // pitch_range/2 indica il numero di semitoni +/- per un'estensione totale pari a pitch_range
@@ -191,12 +226,27 @@ void loop()
         return;
     }
 
+    if (showing_zero && millis() - zero_shown_at >= 2000UL)
+    {
+        showing_zero = false;
+        if (shell_state == RUN)
+        {
+            Show_page(7);
+        }
+    }
+
+    if (shell_state == HOLD_SELECTION && millis() - selection_released >= 3000UL)
+    {
+        shell_state = RUN;
+        Show_page(6);
+    }
+
     // Soft potentiometer (Pitch)
     pitch_sensor_value = analogRead(pitch_pin);
 
     switch (pitch_sensor_status)
     {
-    case 0:                         // no touch
+    case 0: // no touch
         if (pitch_sensor_value > 2) // sensore impegnato
         {
             pitch_sensor_status = 1;
@@ -218,7 +268,7 @@ void loop()
             pitch_sensor_value_0 = pitch_sensor_value;
 
             Pitch_bend(pitch_value_10bit);
-            if (shell_state == 0)
+            if (shell_state == RUN)
             {
                 Show_page(8); // visualizza pitch bend in semitoni
             }
@@ -227,7 +277,7 @@ void loop()
     }
 
     // Wind sensor (volume)
-    const int wind_raw = analogRead(vol_pin);
+    wind_raw = analogRead(vol_pin);
     const unsigned long wind_now = millis();
     if (abs(wind_raw - vol_value_offset) > wind_zero_threshold)
     {
@@ -250,11 +300,19 @@ void loop()
             {
                 vol_value_offset = (wind_zero_min + wind_zero_max) / 2;
                 wind_zero_tracking = false;
+                showing_zero = true;
+                zero_shown_at = wind_now;
+                displayed_volume = -1;
                 All_notes_off();
             }
         }
     }
-    vol_value = constrain(map(wind_raw - vol_value_offset, 0, vol_upthr, 0, 127), 0, 127);
+    const int breath_adc = wind_raw - vol_value_offset;
+    vol_value = 0;
+    if (wind_state == 1 || breath_adc >= wind_attack_adc)
+    {
+        vol_value = constrain(map(breath_adc, wind_attack_adc, vol_upthr, 1, 127), 1, 127);
+    }
 
     // update display
     if (vol_value != displayed_volume && shell_state == RUN) // visualizza il valore del volume
@@ -263,7 +321,7 @@ void loop()
     }
 
     // Start notes when breath crosses the attack threshold.
-    if (wind_state != 1 && vol_value >= 3)
+    if (wind_state != 1 && breath_adc >= wind_attack_adc)
     {
         Note_off();
         if (pitch_reset_pending)
@@ -276,30 +334,47 @@ void loop()
         }
         Midi(176 + midi, 7, vol_value);
         vol_value_0 = vol_value;
+        repeat_attack_active = false;
+        volume_filtered_q7 = last_cc7 * 128;
+        volume_sample_time = wind_now;
         Note_on();
         wind_state = 1;
     }
     else if (wind_state == 1)
     {
-        if (vol_value == 0)
+        if (wind_raw <= vol_value_offset + 50)
         {
             Midi(176 + active_notes.channel, 7, cc7_min);
             vol_value_0 = 0;
             Note_off();
             wind_state = 0;
         }
-        else if (abs(vol_value - vol_value_0) > 5)
+        else if (wind_now - volume_sample_time >= volume_sample_ms)
         {
-            Midi(176 + midi, 7, vol_value);
-            vol_value_0 = vol_value;
+            const long elapsed = min(wind_now - volume_sample_time, 1000UL);
+            volume_sample_time = wind_now;
+            const int target = max(vol_value, static_cast<int>(cc7_min));
+            if (repeat_attack_active && wind_now - repeat_attack_started >= 3UL * repeat_attack_ms)
+            {
+                repeat_attack_active = false;
+            }
+            const long filter_ms = repeat_attack_active && target * 128 > volume_filtered_q7 ? repeat_attack_ms : volume_filter_ms;
+            volume_filtered_q7 += (target * 128 - volume_filtered_q7) * elapsed / (filter_ms + elapsed);
+            const int filtered_volume = (volume_filtered_q7 + 64) / 128;
+            if (filtered_volume != last_cc7)
+            {
+                Midi(176 + midi, 7, filtered_volume, false);
+                vol_value_0 = filtered_volume;
+            }
         }
     }
 
-    // Joystick
-    // Note
+    const uint8_t previous_root = nota;
+    const int previous_chord = cluster;
 
     switch (shell_state)
     {
+    case HOLD_SELECTION:
     case RUN:
         if (digitalRead(up_pin) == LOW)
         {
@@ -352,7 +427,7 @@ void loop()
     case UP:
         if (digitalRead(up_pin) == LOW)
         {
-            if (millis() - repeat_started >= 300)
+            if (millis() - repeat_started >= joystick_step_ms)
             {
                 repeat_started = millis();
                 if (nota < 127)
@@ -365,15 +440,15 @@ void loop()
         }
         else
         {
-            shell_state = RUN;
-            Show_page(6);
+            shell_state = HOLD_SELECTION;
+            selection_released = millis();
         }
         break;
 
     case DOWN:
         if (digitalRead(down_pin) == LOW)
         {
-            if (millis() - repeat_started >= 300)
+            if (millis() - repeat_started >= joystick_step_ms)
             {
                 repeat_started = millis();
                 if (nota > 0)
@@ -386,15 +461,15 @@ void loop()
         }
         else
         {
-            shell_state = RUN;
-            Show_page(6);
+            shell_state = HOLD_SELECTION;
+            selection_released = millis();
         }
         break;
 
     case RIGHT:
         if (digitalRead(right_pin) == LOW)
         {
-            if (millis() - repeat_started >= 300)
+            if (millis() - repeat_started >= joystick_step_ms)
             {
                 repeat_started = millis();
                 if (cluster < chord_count - 1)
@@ -406,15 +481,15 @@ void loop()
         }
         else
         {
-            shell_state = RUN;
-            Show_page(6);
+            shell_state = HOLD_SELECTION;
+            selection_released = millis();
         }
         break;
 
     case LEFT:
         if (digitalRead(left_pin) == LOW)
         {
-            if (millis() - repeat_started >= 300)
+            if (millis() - repeat_started >= joystick_step_ms)
             {
                 repeat_started = millis();
                 if (cluster > 0)
@@ -426,10 +501,21 @@ void loop()
         }
         else
         {
-            shell_state = RUN;
-            Show_page(6);
+            shell_state = HOLD_SELECTION;
+            selection_released = millis();
         }
         break;
+    }
+    if (active_notes.count != 0 && (nota != previous_root || cluster != previous_chord))
+    {
+        Note_off();
+        Midi(176 + midi, 7, 0, false);
+        volume_filtered_q7 = 0;
+        vol_value_0 = 0;
+        volume_sample_time = millis();
+        repeat_attack_started = volume_sample_time;
+        repeat_attack_active = true;
+        Note_on();
     }
 }
 
@@ -487,24 +573,10 @@ bool Process_menu(void)
         center_raw = pressed;
         center_changed = now;
     }
-    bool center_click = false;
     if (center_stable != center_raw && now - center_changed >= 30)
     {
         center_stable = center_raw;
-        center_click = center_stable;
-    }
-    if (center_click)
-    {
-        if (menu == 0)
-        {
-            All_notes_off();
-            Reset_pitch();
-            shell_state = RUN;
-            menu = 1;
-            menu_repeat = now;
-            Show_page(11);
-        }
-        else
+        if (center_stable && menu != 0)
         {
             Save_settings();
             menu = 0;
@@ -515,14 +587,46 @@ bool Process_menu(void)
             wind_state = 0;
             shell_state = RUN;
             Show_page(6);
+            return true;
         }
+        if (center_stable)
+        {
+            center_gesture_pending = true;
+            center_pressed_at = center_changed;
+        }
+        else if (center_gesture_pending)
+        {
+            center_gesture_pending = false;
+            Note_off();
+            Midi(176 + midi, 7, cc7_min);
+            wind_state = 0;
+            vol_value = 0;
+            vol_value_0 = 0;
+            wind_raw = analogRead(vol_pin);
+            vol_value_offset = wind_raw;
+            showing_zero = true;
+            zero_shown_at = now;
+            shell_state = RUN;
+            Show_page(6);
+            return true;
+        }
+    }
+    if (center_gesture_pending && pressed && now - center_pressed_at >= joystick_step_ms)
+    {
+        center_gesture_pending = false;
+        All_notes_off();
+        Reset_pitch();
+        shell_state = RUN;
+        menu = 1;
+        menu_repeat = now;
+        Show_page(11);
         return true;
     }
     if (menu == 0)
     {
         return false;
     }
-    if (now - menu_repeat < 200)
+    if (now - menu_repeat < joystick_step_ms)
     {
         return true;
     }
@@ -607,18 +711,19 @@ bool Process_menu(void)
     return true;
 }
 
-// EEPROM record: marker, format version, range, channel, pitch bits, CC7 floor, direction, checksum.
+// EEPROM record: marker, format version, range, channel, pitch bits, CC7 floor, direction, optional 10-bit wind zero (v2), checksum.
 void Load_settings(void)
 {
-    uint8_t data[8];
+    uint8_t data[10];
+    const uint8_t size = EEPROM.read(1) == 1 ? 8 : 10;
     uint8_t checksum = 0;
-    for (uint8_t i = 0; i < sizeof(data); ++i)
+    for (uint8_t i = 0; i < size; ++i)
     {
         data[i] = EEPROM.read(i);
         checksum ^= data[i];
     }
     // EEPROM is external state: reject erased, incomplete or invalid records.
-    if (data[0] != 0xA7 || data[1] != 1 || checksum != 0 || data[2] < 12 || data[2] > 120 || data[2] % 12 != 0 || data[3] > 15 || (data[4] != 7 && data[4] != 14) || data[5] > 127 || data[6] > 1)
+    if (data[0] != 0xA7 || (data[1] != 1 && data[1] != 2) || (data[1] == 2 && data[8] > 3) || checksum != 0 || data[2] < 12 || data[2] > 120 || data[2] % 12 != 0 || data[3] > 15 || (data[4] != 7 && data[4] != 14) || data[5] > 127 || data[6] > 1)
     {
         return;
     }
@@ -671,7 +776,6 @@ void Pitch_bend(uint16_t value_10bit)
 // visualizzazioni
 void Show_page(int page)
 {
-    char N;
     int Ottava;
     switch (page)
     {
@@ -711,38 +815,50 @@ void Show_page(int page)
         lcd.clear();
         lcd.print("tune:");
         lcd.setCursor(0, 1); // (riga(dal basso verso l'alto), colonna (da sx a dx))
-        N = note_nomi[(nota % 12)];
-        if (N > 96)
-        { // la nota e' minuscola: e' un diesis (#)
-            N -= 32;
-            lcd.print(N);
-            lcd.print('#');
-        }
-        else
-        {
-            lcd.print(N);
-        }
+        Print_note_name(nota);
         Ottava = (int)((nota) / 12 - 1);
         lcd.print(Ottava);
         break;
 
-    case 5: // cluster: ID and two tones per row, including the implicit root.
+    case 5:
+    {
+        static const char triad_suffix[][5] = {"maj", "m", "dim", "aug", "sus2", "sus4"};
+        static const char seventh_sixth_suffix[][7] = {"7", "maj7", "m7", "mMaj7", "m7b5", "dim7", "6", "m6", "7sus4", "7b5"};
         lcd.clear();
-        lcd.print(cluster);
-        lcd.print(":0");
-        for (uint8_t i = 0; i < chord[cluster].count - 1; ++i)
+        Print_note_name(nota);
+        if (cluster > 0 && cluster <= 12)
         {
-            if (i == 1)
+            lcd.print('+');
+            Print_note_name(nota + cluster);
+            if (cluster == 12)
             {
-                lcd.setCursor(0, 1);
+                lcd.print("8va");
+            }
+        }
+        else if (cluster >= 13)
+        {
+            if (cluster < 31)
+            {
+                lcd.print(triad_suffix[(cluster - 13) / 3]);
             }
             else
             {
-                lcd.print(" ");
+                lcd.print(seventh_sixth_suffix[(cluster - 31) / 4]);
             }
-            lcd.print(static_cast<int>(chord[cluster].intervals[i]));
+            int8_t bass = 0;
+            for (uint8_t i = 0; i < chord[cluster].count - 1; ++i)
+            {
+                bass = min(bass, chord[cluster].intervals[i]);
+            }
+            if (bass < 0)
+            {
+                lcd.setCursor(0, 1);
+                lcd.print('/');
+                Print_note_name(nota + 12 + bass);
+            }
         }
         break;
+    }
 
     case 6: // volume e pitch bend
         lcd.clear();
@@ -752,9 +868,9 @@ void Show_page(int page)
 
     case 7:                  // variazione volume
         lcd.setCursor(0, 0); // (colonna, riga)
-        Volume_bar();
-        displayed_volume = vol_value;
+        Bar(vol_value * 40 / 127, 0);
         lcd.print("        ");
+        displayed_volume = vol_value;
         break;
 
     case 8:                  // variazione pitch
@@ -818,24 +934,22 @@ void Midi_pitch_range(int semitones)
     Midi(176 + midi, 100, 127);
 }
 
-void Volume_bar(void)
-{
-    int j = static_cast<uint8_t>(vol_value / 3.1f);
-    Bar(j, 0);
-}
-
 void Pitch_bar(void)
 {
     int j = max(1, static_cast<int>(pitch_value_10bit * 0.039f)); // keep at least one visible pixel column
     Bar(j, 1);
 }
 
-void Midi(uint8_t cmd, uint8_t data1, uint8_t data2)
+void Midi(uint8_t cmd, uint8_t data1, uint8_t data2, bool apply_volume_floor)
 {
     // Apply the volume floor to every CC7 path, including setup and release.
-    if ((cmd & 0xF0) == 0xB0 && data1 == 7 && data2 < cc7_min)
+    if (apply_volume_floor && (cmd & 0xF0) == 0xB0 && data1 == 7 && data2 < cc7_min)
     {
         data2 = cc7_min;
+    }
+    if ((cmd & 0xF0) == 0xB0 && data1 == 7)
+    {
+        last_cc7 = data2;
     }
     Serial.write(cmd);   // Serial.print(cmd, BYTE);
     Serial.write(data1); // BYTE
@@ -849,7 +963,7 @@ void Bar(int value, int row)
     case 0:
         if (row == 0)
         {
-            lcd.print("no wind");
+            lcd.print(showing_zero ? "*RESET*" : "no wind");
         }
         else
         {
