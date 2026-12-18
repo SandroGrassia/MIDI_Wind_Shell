@@ -100,7 +100,12 @@ uint8_t menu = 0;              // menu' attivo (0 == nessun menu' attivo)
 // Note-Cluster
 uint8_t nota = 60;                 // nota base (C3 == 60)
 char note_nomi[] = "CcDdEFfGgAaB"; // nome delle Note
-int cluster = 0;                   // cluster id
+constexpr int storm_0 = -1;
+constexpr int storm_1 = -2;
+constexpr int storm_2 = -3;
+int cluster = 0; // negative selections are STORM modes
+unsigned long storm_started = 0;
+uint16_t storm_duration_ms = 0;
 
 // Display
 // RS=8, R/W=7, E=6, DB-4=5, DB-5=4, DB-6=3, DB-7=2
@@ -416,7 +421,7 @@ void loop()
             shell_state = LEFT;
             repeat_started = millis();
 
-            if (cluster > 0)
+            if (cluster > storm_2)
             {
                 --cluster;
             }
@@ -492,7 +497,7 @@ void loop()
             if (millis() - repeat_started >= joystick_step_ms)
             {
                 repeat_started = millis();
-                if (cluster > 0)
+                if (cluster > storm_2)
                 {
                     --cluster;
                 }
@@ -517,12 +522,39 @@ void loop()
         repeat_attack_active = true;
         Note_on();
     }
+    else if (cluster < 0 && active_notes.count != 0 && millis() - storm_started >= storm_duration_ms)
+    {
+        Note_on();
+    }
 }
 
 void Note_on(void)
 {
     Note_off();
     active_notes.channel = midi;
+    if (cluster < 0)
+    {
+        storm_started = millis();
+        if (storm_duration_ms == 0)
+        {
+            srand(static_cast<unsigned int>(storm_started));
+        }
+        // Nine pitches per band: center, then lower octave, then upper octave.
+        const int choices = cluster == storm_0 ? 9 : cluster == storm_1 ? 18 : 27;
+        int note;
+        do
+        {
+            const int choice = rand() % choices;
+            const int octave = choice < 9 ? 0 : choice < 18 ? -12 : 12;
+            note = nota + octave + choice % 9 - 4;
+        } while (note < 0 || note > 127);
+        // Random duration at attack, scaled from 360-600 ms to 36-60 ms.
+        const int duration = 360 + rand() % 241;
+        storm_duration_ms = map(vol_value, 1, 127, duration, duration / 10);
+        active_notes.notes[active_notes.count++] = note;
+        Midi(144 + midi, note, 127);
+        return;
+    }
     active_notes.notes[active_notes.count++] = nota;
     Midi(144 + midi, nota, 127);
     for (uint8_t i = 0; i < chord[cluster].count - 1; ++i)
@@ -825,6 +857,14 @@ void Show_page(int page)
         static const char triad_suffix[][5] = {"maj", "m", "dim", "aug", "sus2", "sus4"};
         static const char seventh_sixth_suffix[][7] = {"7", "maj7", "m7", "mMaj7", "m7b5", "dim7", "6", "m6", "7sus4", "7b5"};
         lcd.clear();
+        if (cluster < 0)
+        {
+            lcd.print("STORM ");
+            lcd.print(storm_0 - cluster);
+            lcd.setCursor(0, 1);
+            Print_note_name(nota);
+            break;
+        }
         Print_note_name(nota);
         if (cluster > 0 && cluster <= 12)
         {

@@ -39,6 +39,26 @@ A five-way joystick selects the root note and note cluster. It also lets you con
 <img width="400" src="doc/assets/images/joystick.jpg">
 </p>
 
+## v4.0 - 2026-12-19
+
+Download [v4.0.hex](firmware/v4.0.hex) for Arduino Mini ATmega168.
+
+### STORM modes
+
+Blow to play a random sequence. More pressure makes the notes shorter and faster. Durations range from 360-600 ms at the softest attack to 36-60 ms at maximum pressure. Each note receives a Note Off before the next starts. Stop blowing to end the sequence immediately.
+
+From single-note mode, move the joystick left to select STORM 0, then STORM 1 and STORM 2. Move right to return to the single note and continue to the chords. Up and Down change the base note.
+
+Each band spans four semitones on either side of its center. With MIDI note 60 as the base, the available pitches are:
+
+| Mode | Bands | MIDI notes |
+| --- | --- | --- |
+| STORM 0 | Base | 56-64 |
+| STORM 1 | Base and lower octave | 44-52, 56-64 |
+| STORM 2 | Base, lower and upper octaves | 44-52, 56-64, 68-76 |
+
+Pitches outside the MIDI range of 0-127 are excluded.
+
 ## v3.8 - 2026-12-14
 
 Download [v3.8.hex](firmware/v3.8.hex) for Arduino Mini ATmega168.

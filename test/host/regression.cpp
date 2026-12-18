@@ -44,6 +44,96 @@ int main()
     assert(message(224, 0, 64));
     Serial.bytes.clear();
 
+    // STORM 0 sits immediately left of the single note.
+    digital_inputs[left_pin] = LOW;
+    tick();
+    assert(cluster == storm_0 && active_notes.count == 0);
+    digital_inputs[left_pin] = HIGH;
+    tick();
+    for (int pressure : {100, 800})
+    {
+        analog_inputs[vol_pin] = pressure;
+        tick(601);
+        const int first_note = active_notes.notes[0];
+        const int first_duration = storm_duration_ms;
+        bool different_note = false;
+        bool different_duration = false;
+        for (int i = 0; i < 50; ++i)
+        {
+            const uint8_t previous = active_notes.notes[0];
+            assert(previous >= 56 && previous <= 64);
+            assert(pressure == 100 ? storm_duration_ms >= 360 && storm_duration_ms <= 600 : storm_duration_ms >= 36 && storm_duration_ms <= 60);
+            different_note |= previous != first_note;
+            different_duration |= storm_duration_ms != first_duration;
+            Serial.bytes.clear();
+            tick(storm_duration_ms - 1);
+            assert(!message(128, previous, 0));
+            Serial.bytes.clear();
+            tick();
+            assert(active_notes.count == 1);
+            assert((Serial.bytes == std::vector<uint8_t>{128, previous, 0, 144, active_notes.notes[0], 127}));
+        }
+        assert(different_note && different_duration);
+    }
+    // Enter both wider modes while blowing, including joystick auto-repeat.
+    digital_inputs[left_pin] = LOW;
+    for (int mode : {storm_1, storm_2, storm_2})
+    {
+        const uint8_t previous = active_notes.notes[0];
+        Serial.bytes.clear();
+        tick(1001);
+        assert(cluster == mode && active_notes.count == 1 && message(128, previous, 0));
+        assert(message(144, active_notes.notes[0], 127));
+    }
+    digital_inputs[left_pin] = HIGH;
+    tick();
+    for (int mode : {storm_2, storm_1, storm_0})
+    {
+        assert(cluster == mode);
+        for (int root : {0, 60, 127})
+        {
+            nota = root;
+            bool seen[128] = {};
+            for (int i = 0; i < 1024; ++i)
+            {
+                Serial.bytes.clear();
+                tick(601);
+                assert(active_notes.count == 1 && active_notes.notes[0] <= 127);
+                seen[active_notes.notes[0]] = true;
+            }
+            for (int pitch = 0; pitch < 128; ++pitch)
+            {
+                const int delta = pitch - root;
+                const bool allowed = abs(delta) <= 4 || (mode != storm_0 && abs(delta + 12) <= 4) || (mode == storm_2 && abs(delta - 12) <= 4);
+                assert(seen[pitch] == allowed);
+            }
+        }
+        nota = 60;
+        if (mode != storm_0)
+        {
+            digital_inputs[right_pin] = LOW;
+            tick();
+            digital_inputs[right_pin] = HIGH;
+            tick();
+        }
+    }
+    const uint8_t last_storm = active_notes.notes[0];
+    Serial.bytes.clear();
+    analog_inputs[vol_pin] = 0;
+    tick(601);
+    assert(message(128, last_storm, 0) && active_notes.count == 0);
+    analog_inputs[vol_pin] = 100;
+    tick();
+    const uint8_t resumed = active_notes.notes[0];
+    digital_inputs[right_pin] = LOW;
+    Serial.bytes.clear();
+    tick();
+    assert(cluster == 0 && message(128, resumed, 0) && message(144, 60, 127));
+    digital_inputs[right_pin] = HIGH;
+    analog_inputs[vol_pin] = 0;
+    tick();
+    Serial.bytes.clear();
+
     analog_inputs[vol_pin] = 550;
     center(true);
     center(false);
