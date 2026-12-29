@@ -39,6 +39,13 @@ A five-way joystick selects the root note and note cluster. It also lets you con
 <img width="400" src="doc/assets/images/joystick.jpg">
 </p>
 
+## v4.1 - 2026-12-29
+
+Download [v4.1.hex](firmware/v4.1.hex) for Arduino Mini ATmega168.
+
+- Hold the joystick to step through root notes or clusters every 500 ms. In the setup menu, the repeat interval is one second.
+- The tuning page labels middle C (MIDI note 60) as C3. This changes only the displayed octave.
+
 ## v4.0 - 2026-12-19
 
 Download [v4.0.hex](firmware/v4.0.hex) for Arduino Mini ATmega168.

@@ -4,4 +4,4 @@
 */
 #pragma once
 
-constexpr char release[] = "v4.0";
+constexpr char release[] = "v4.1";
