@@ -117,7 +117,8 @@ bool center_raw = false;
 bool center_stable = false;
 unsigned long center_changed = 0;
 unsigned long menu_repeat = 0;
-constexpr unsigned long joystick_step_ms = 1000;
+constexpr unsigned long menu_step_ms = 1000;
+constexpr unsigned long joystick_step_ms = 500;
 bool center_gesture_pending = false;
 unsigned long center_pressed_at = 0;
 
@@ -643,7 +644,7 @@ bool Process_menu(void)
             return true;
         }
     }
-    if (center_gesture_pending && pressed && now - center_pressed_at >= joystick_step_ms)
+    if (center_gesture_pending && pressed && now - center_pressed_at >= menu_step_ms)
     {
         center_gesture_pending = false;
         All_notes_off();
@@ -658,7 +659,7 @@ bool Process_menu(void)
     {
         return false;
     }
-    if (now - menu_repeat < joystick_step_ms)
+    if (now - menu_repeat < menu_step_ms)
     {
         return true;
     }
@@ -808,7 +809,6 @@ void Pitch_bend(uint16_t value_10bit)
 // visualizzazioni
 void Show_page(int page)
 {
-    int Ottava;
     switch (page)
     {
     case 1:
@@ -848,8 +848,7 @@ void Show_page(int page)
         lcd.print("tune:");
         lcd.setCursor(0, 1); // (riga(dal basso verso l'alto), colonna (da sx a dx))
         Print_note_name(nota);
-        Ottava = (int)((nota) / 12 - 1);
-        lcd.print(Ottava);
+        lcd.print(nota / 12 - 2); // MIDI 60 = C3
         break;
 
     case 5:

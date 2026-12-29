@@ -44,6 +44,53 @@ int main()
     assert(message(224, 0, 64));
     Serial.bytes.clear();
 
+    // The tuning display uses C3 for middle C, with octave changes at C.
+    const char *names[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    int octave = -2;
+    for (int pitch = 0; pitch < 128; ++pitch)
+    {
+        nota = pitch;
+        Show_page(4);
+        std::string expected = names[pitch % 12] + std::to_string(octave);
+        expected.resize(8, ' ');
+        assert(lcd.rows[1] == expected);
+        if (pitch % 12 == 11)
+        {
+            ++octave;
+        }
+    }
+    nota = 61;
+    cluster = 1;
+    Show_page(5);
+    assert(lcd.rows[0] == "C#+D    ");
+    cluster = 14;
+    Show_page(5);
+    assert(lcd.rows[0] == "C#maj   " && lcd.rows[1] == "/F      ");
+    cluster = storm_2;
+    Show_page(5);
+    assert(lcd.rows[1] == "C#      ");
+    nota = 60;
+    cluster = 0;
+    Show_page(6);
+
+    // Root changes immediately, then every 500 ms in either direction.
+    for (int pin : {up_pin, down_pin})
+    {
+        const int start = nota;
+        const int step = pin == up_pin ? 1 : -1;
+        digital_inputs[pin] = LOW;
+        tick();
+        assert(nota == start + step);
+        tick(499);
+        assert(nota == start + step);
+        tick();
+        assert(nota == start + 2 * step);
+        tick(500);
+        assert(nota == start + 3 * step);
+        digital_inputs[pin] = HIGH;
+        tick();
+    }
+
     // STORM 0 sits immediately left of the single note.
     digital_inputs[left_pin] = LOW;
     tick();
@@ -183,7 +230,7 @@ int main()
     tick();
     assert((Serial.bytes == std::vector<uint8_t>{128, 62, 0, 176, 7, 0, 144, 62, 127, 144, 63, 127}));
     Serial.bytes.clear();
-    tick(999);
+    tick(499);
     assert((Serial.bytes == std::vector<uint8_t>{176, 7, 1}));
     Serial.bytes.clear();
     tick(1);
@@ -196,9 +243,19 @@ int main()
     tick();
     digital_inputs[left_pin] = LOW;
     tick();
-    tick(1000);
+    tick(499);
+    assert(cluster == 1);
+    tick();
+    assert(cluster == 0);
+    tick(500);
+    assert(cluster == storm_0);
     digital_inputs[left_pin] = HIGH;
     tick();
+    digital_inputs[right_pin] = LOW;
+    tick();
+    digital_inputs[right_pin] = HIGH;
+    tick();
+    assert(cluster == 0);
     Serial.bytes.clear();
     analog_inputs[vol_pin] = 0;
     tick();
